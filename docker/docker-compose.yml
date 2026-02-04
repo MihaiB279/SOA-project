@@ -1,0 +1,278 @@
+version: "3.9"
+
+services:
+  # --------------------------
+  # NGINX Load Balancer
+  # --------------------------
+  nginx:
+    image: nginx:alpine
+    container_name: nginx-lb
+    restart: unless-stopped
+    ports:
+      - "80:80"
+    volumes:
+      - ./nginx/nginx.conf:/etc/nginx/conf.d/default.conf:ro
+    depends_on:
+      - api-gateway-1
+      - api-gateway-2
+    networks:
+      - soa-network
+
+  # --------------------------
+  # API Gateway (2 instances from same image)
+  # --------------------------
+  api-gateway-1:
+    image: soa/api-gateway:latest
+    build: ../api-gateway
+    container_name: api-gateway-1
+    restart: unless-stopped
+    environment:
+      SPRING_PROFILES_ACTIVE: docker
+    depends_on:
+      - auth-service-1
+      - booking-service-1
+      - notification-service-1
+    networks:
+      - soa-network
+
+  api-gateway-2:
+    image: soa/api-gateway:latest
+    container_name: api-gateway-2
+    restart: unless-stopped
+    environment:
+      SPRING_PROFILES_ACTIVE: docker
+    depends_on:
+      - auth-service-1
+      - booking-service-1
+      - notification-service-1
+    networks:
+      - soa-network
+
+  # --------------------------
+  # Auth Service (2 instances from same image)
+  # --------------------------
+  auth-service-1:
+    image: soa/auth-service:latest
+    build: ../auth-service
+    container_name: auth-service-1
+    restart: unless-stopped
+    environment:
+      SPRING_PROFILES_ACTIVE: docker
+    depends_on:
+      - auth-db
+    networks:
+      - soa-network
+
+  auth-service-2:
+    image: soa/auth-service:latest
+    container_name: auth-service-2
+    restart: unless-stopped
+    environment:
+      SPRING_PROFILES_ACTIVE: docker
+    depends_on:
+      - auth-db
+    networks:
+      - soa-network
+
+  # --------------------------
+  # Booking Service (2 instances from same image)
+  # --------------------------
+  booking-service-1:
+    image: soa/booking-service:latest
+    build: ../booking-service
+    container_name: booking-service-1
+    restart: unless-stopped
+    environment:
+      SPRING_PROFILES_ACTIVE: docker
+      SPRING_KAFKA_BOOTSTRAP_SERVERS: kafka:9092
+      SPRING_RABBITMQ_HOST: rabbitmq
+      SPRING_DATASOURCE_URL: jdbc:postgresql://booking-db:5432/booking_db
+    depends_on:
+      - booking-db
+      - kafka
+      - rabbitmq
+    networks:
+      - soa-network
+
+  booking-service-2:
+    image: soa/booking-service:latest
+    container_name: booking-service-2
+    restart: unless-stopped
+    environment:
+      SPRING_PROFILES_ACTIVE: docker
+      SPRING_KAFKA_BOOTSTRAP_SERVERS: kafka:9092
+      SPRING_RABBITMQ_HOST: rabbitmq
+      SPRING_DATASOURCE_URL: jdbc:postgresql://booking-db:5432/booking_db
+    depends_on:
+      - booking-db
+      - kafka
+      - rabbitmq
+    networks:
+      - soa-network
+
+  # --------------------------
+  # Notification Service (2 instances from same image)
+  # --------------------------
+  notification-service-1:
+    image: soa/notification-service:latest
+    build: ../notification-service
+    container_name: notification-service-1
+    restart: unless-stopped
+    environment:
+      SPRING_PROFILES_ACTIVE: docker
+      SPRING_KAFKA_BOOTSTRAP_SERVERS: kafka:9092
+      SPRING_RABBITMQ_HOST: rabbitmq
+      SPRING_DATASOURCE_URL: jdbc:postgresql://notification-db:5432/notification_db
+    depends_on:
+      - notification-db
+      - kafka
+      - rabbitmq
+    networks:
+      - soa-network
+
+  # notification-service-2 removed - WebSocket requires single instance
+  # (or Redis pub/sub for distributed WebSocket state)
+
+  # --------------------------
+  # Authentication Service DB
+  # --------------------------
+  auth-db:
+    image: postgres:15
+    container_name: auth-db
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: auth_db
+      POSTGRES_USER: auth_user
+      POSTGRES_PASSWORD: auth_pass
+    ports:
+      - "5433:5432"
+    volumes:
+      - auth-db-data:/var/lib/postgresql/data
+    networks:
+      - soa-network
+
+  # --------------------------
+  # Booking Service DB
+  # --------------------------
+  booking-db:
+    image: postgres:15
+    container_name: booking-db
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: booking_db
+      POSTGRES_USER: booking_user
+      POSTGRES_PASSWORD: booking_pass
+    ports:
+      - "5434:5432"
+    volumes:
+      - booking-db-data:/var/lib/postgresql/data
+    networks:
+      - soa-network
+
+  # --------------------------
+  # Notification Service DB
+  # --------------------------
+  notification-db:
+    image: postgres:15
+    container_name: notification-db
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: notification_db
+      POSTGRES_USER: notification_user
+      POSTGRES_PASSWORD: notification_pass
+    ports:
+      - "5435:5432"
+    volumes:
+      - notification-db-data:/var/lib/postgresql/data
+    networks:
+      - soa-network
+
+  # --------------------------
+  # RabbitMQ Message Broker
+  # --------------------------
+  rabbitmq:
+    image: rabbitmq:3-management
+    container_name: rabbitmq
+    restart: unless-stopped
+    ports:
+      - "5672:5672"
+      - "15672:15672"
+    environment:
+      RABBITMQ_DEFAULT_USER: guest
+      RABBITMQ_DEFAULT_PASS: guest
+    networks:
+      - soa-network
+
+  # --------------------------
+  # Zookeeper (Kafka dependency)
+  # --------------------------
+  zookeeper:
+    image: confluentinc/cp-zookeeper:7.5.0
+    container_name: zookeeper
+    restart: unless-stopped
+    environment:
+      ZOOKEEPER_CLIENT_PORT: 2181
+      ZOOKEEPER_TICK_TIME: 2000
+    ports:
+      - "2181:2181"
+    networks:
+      - soa-network
+
+  # --------------------------
+  # Kafka Event Streaming
+  # --------------------------
+  kafka:
+    image: confluentinc/cp-kafka:7.5.0
+    container_name: kafka
+    restart: unless-stopped
+    depends_on:
+      - zookeeper
+    ports:
+      - "9092:9092"
+    environment:
+      KAFKA_BROKER_ID: 1
+      KAFKA_ZOOKEEPER_CONNECT: zookeeper:2181
+      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://kafka:9092
+      KAFKA_LISTENERS: PLAINTEXT://0.0.0.0:9092
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+    networks:
+      - soa-network
+
+  # --------------------------
+  # FaaS - Email Notification Function
+  # --------------------------
+  email-function:
+    build: ../faas/email-notification
+    container_name: email-function
+    restart: unless-stopped
+    ports:
+      - "8086:8086"
+    environment:
+      PORT: 8086
+      SMTP_HOST: smtp.gmail.com
+      SMTP_PORT: 587
+    networks:
+      - soa-network
+
+  # --------------------------
+  # Frontend (Micro-Frontends)
+  # --------------------------
+  frontend:
+    build: ../frontend
+    container_name: frontend
+    restart: unless-stopped
+    ports:
+      - "5173:5173"
+    depends_on:
+      - nginx
+    networks:
+      - soa-network
+
+networks:
+  soa-network:
+    driver: bridge
+
+volumes:
+  auth-db-data:
+  booking-db-data:
+  notification-db-data:

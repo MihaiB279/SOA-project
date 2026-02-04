@@ -1,0 +1,11 @@
+version: 1.0
+provider:
+  name: openfaas
+  gateway: http://127.0.0.1:8085
+functions:
+  check-room-availability:
+    lang: java21
+    handler: ./check-room-availability
+    image: study-room-booking/check-room-availability:latest
+    environment:
+      BOOKING_SERVICE_URL: http://booking-service-1:8082
